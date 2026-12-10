@@ -5,7 +5,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from penguin_etl.pipeline import extract, load, run, transform
+from sqlalchemy import create_engine
+
+from penguin_etl.pipeline import build_db_url, extract, load, load_to_db, run, transform
 
 SAMPLE = Path(__file__).parent / "sample_penguins.csv"
 
@@ -60,3 +62,18 @@ def test_full_pipeline_on_sample(tmp_path):
         {"species": "Adelie", "island": "Torgersen", "count": 3, "avg_body_mass_kg": 3.85},
         {"species": "Gentoo", "island": "Biscoe", "count": 2, "avg_body_mass_kg": 5.1},
     ]
+
+
+def test_build_db_url_reads_env_and_is_disabled_without_host():
+    assert build_db_url({}) is None
+    url = build_db_url({"DB_HOST": "db", "DB_USER": "u", "DB_PASSWORD": "p", "DB_NAME": "penguins"})
+    assert url == "mysql+pymysql://u:p@db:3306/penguins"
+
+
+def test_load_to_db_saves_summary_rows(tmp_path):
+    db_url = f"sqlite:///{tmp_path / 'test.db'}"
+    metrics = run(SAMPLE, tmp_path, db_url=db_url)
+    assert metrics["db_rows_written"] == 2
+    saved = pd.read_sql("SELECT * FROM penguin_summary", create_engine(db_url))
+    assert list(saved.columns) == ["species", "island", "count", "avg_body_mass_kg"]
+    assert saved.iloc[1]["avg_body_mass_kg"] == 5.1
